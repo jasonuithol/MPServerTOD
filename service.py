@@ -217,6 +217,13 @@ class GameTimeTracker:
             self.servers[game] = servers
             self.save_cache()
             
+            # If current server is in the new list, update icon
+            if self.current_server and self.icon:
+                for server in servers:
+                    if server["id"] == self.current_server:
+                        self.update_icon_for_server()
+                        break
+            
             print(f"Found {len(servers)} Australian servers")
             return servers
             
@@ -287,13 +294,84 @@ class GameTimeTracker:
                 f"{ping_str}"
                 f"Players: {info['players']}/{info['maxPlayers']}")
     
-    def create_icon(self):
+    def create_icon(self, icon_type='clock'):
+        """Create system tray icon
+        icon_type: 'clock', 'sun', or 'moon'
+        """
         img = Image.new('RGB', (64, 64), color='black')
         draw = ImageDraw.Draw(img)
-        draw.ellipse([8, 8, 56, 56], fill='navy', outline='white', width=2)
-        draw.line([32, 32, 32, 16], fill='yellow', width=3)
-        draw.line([32, 32, 44, 32], fill='yellow', width=2)
+        
+        if icon_type == 'sun':
+            # Draw sun - yellow circle with rays
+            draw.ellipse([16, 16, 48, 48], fill='yellow', outline='orange', width=2)
+            # Sun rays
+            rays = [
+                [(32, 4), (32, 12)],    # top
+                [(32, 52), (32, 60)],   # bottom
+                [(4, 32), (12, 32)],    # left
+                [(52, 32), (60, 32)],   # right
+                [(12, 12), (18, 18)],   # top-left
+                [(46, 12), (52, 18)],   # top-right
+                [(12, 52), (18, 46)],   # bottom-left
+                [(46, 52), (52, 46)],   # bottom-right
+            ]
+            for ray in rays:
+                draw.line(ray, fill='yellow', width=3)
+                
+        elif icon_type == 'moon':
+            # Draw crescent moon - white
+            draw.ellipse([16, 16, 48, 48], fill='white', outline='lightgray', width=2)
+            # Create crescent by drawing a darker circle over part of it
+            draw.ellipse([20, 16, 52, 48], fill='black', outline='black')
+            
+        else:  # clock
+            # Draw a clock-like circle
+            draw.ellipse([8, 8, 56, 56], fill='navy', outline='white', width=2)
+            # Draw clock hands (simplified)
+            draw.line([32, 32, 32, 16], fill='yellow', width=3)
+            draw.line([32, 32, 44, 32], fill='yellow', width=2)
+        
         return img
+    
+    def get_icon_type_for_time(self, time_str):
+        """Determine which icon to show based on in-game time"""
+        if not time_str or time_str == "?" or time_str == "Unknown":
+            return 'clock'
+        
+        try:
+            # Try to parse time string (format could be "14:30", "2:30 PM", etc.)
+            # Most common format is "HH:MM"
+            if ':' in time_str:
+                hour_str = time_str.split(':')[0].strip()
+                hour = int(hour_str)
+                
+                # 6am to 6pm = sun, otherwise moon
+                if 6 <= hour < 18:
+                    return 'sun'
+                else:
+                    return 'moon'
+        except:
+            pass
+        
+        return 'clock'
+    
+    def update_icon_for_server(self):
+        """Update the tray icon based on current server time"""
+        if not self.current_server or not self.icon:
+            return
+        
+        # Get current server data
+        current_server_data = None
+        for server in self.servers.get(self.current_game, []):
+            if server["id"] == self.current_server:
+                current_server_data = server
+                break
+        
+        if current_server_data:
+            time_str = current_server_data.get("details", {}).get("time", "")
+            icon_type = self.get_icon_type_for_time(time_str)
+            new_icon = self.create_icon(icon_type)
+            self.icon.icon = new_icon
     
     def update_loop(self):
         while self.running:
@@ -301,8 +379,19 @@ class GameTimeTracker:
                 info = self.get_server_info(self.current_server)
                 if info:
                     self.server_data[self.current_server] = info
+                    
+                    # Update the server details in the cached servers list
+                    for server in self.servers.get(self.current_game, []):
+                        if server["id"] == self.current_server:
+                            server["details"] = info.get("details", {})
+                            server["players"] = info.get("players", 0)
+                            server["maxPlayers"] = info.get("maxPlayers", 0)
+                            break
+                    
                     if self.icon:
                         self.icon.title = self.get_current_info()
+                        # Update icon based on time of day
+                        self.update_icon_for_server()
             time.sleep(self.update_interval)
     
     def update_menu_display(self):
@@ -351,6 +440,8 @@ class GameTimeTracker:
             if self.icon:
                 info = self.get_current_info()
                 self.icon.title = info
+                # Update icon based on server time
+                self.update_icon_for_server()
         return handler
     
     def on_toggle_official_only(self, icon, item):
@@ -424,6 +515,12 @@ class GameTimeTracker:
             if self.icon:
                 self.icon.title = "Game Time Tracker"
                 self.update_menu_display()
+                
+                # If there's a current server from cache, load its info
+                if self.current_server:
+                    info = self.get_current_info()
+                    self.icon.title = info
+                    self.update_icon_for_server()
         
         fetch_thread = threading.Thread(target=initial_fetch, daemon=True)
         fetch_thread.start()
